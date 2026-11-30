@@ -441,17 +441,45 @@ export async function runTrialConversionSweep(ctx: Ctx, funnelId: string, opts: 
       continue;
     }
 
+    // subscribers ship free, but Recharge conserves the rate paid at the trial checkout onto
+    // renewals — zero it on the address so the first paid charge carries no postage. A failure
+    // here never fails the conversion; it raises a WARNING for a one-address manual fix.
+    let shippingNote = "";
+    try {
+      const addr = await connector.getAddress(readback.externalAddressId);
+      const line = addr.shippingLinesOverride?.[0] ?? addr.shippingLinesConserved?.[0] ?? null;
+      if (!line || Number(line.price) !== 0) {
+        const keep = line ?? { code: "Express 24 (Royal Mail Tracked)", title: "Express 24 (Royal Mail Tracked)", price: "0.00" };
+        await connector.overrideAddressShipping(addr.externalAddressId, [{ code: keep.code, title: keep.title, price: "0.00" }]);
+        shippingNote = " Shipping zeroed on the address.";
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message.slice(0, 300) : String(e);
+      await db.exception.create({
+        data: {
+          organizationId: ctx.organizationId,
+          integrationId: funnel.integrationId,
+          subscriptionId: c.subscriptionId,
+          severity: "WARNING",
+          type: "TRIAL_SHIPPING_OVERRIDE_FAILED",
+          title: "A converted trial still has paid shipping",
+          description: `${customerName(c)} (subscription ${c.externalSubscriptionId}) converted fine, but zeroing the conserved shipping rate on address ${readback.externalAddressId} failed: ${msg}. Set the address's shipping override to 0.00 manually.`,
+        },
+      });
+      shippingNote = " Shipping override FAILED (see exceptions).";
+    }
+
     const churnNote = readback.status !== "active" ? ` (the customer cancelled immediately after — normal churn, nothing further happens)` : "";
     await db.trialConversionCandidate.update({
       where: { id: c.id },
-      data: { status: "CONVERTED", convertedAt: new Date(), verifiedAt: new Date(), lastError: null, detail: `Converted to "${readback.productTitle}" at £${readback.price ?? "?"}; verified by read-back${churnNote}.` },
+      data: { status: "CONVERTED", convertedAt: new Date(), verifiedAt: new Date(), lastError: null, detail: `Converted to "${readback.productTitle}" at £${readback.price ?? "?"}; verified by read-back${churnNote}.${shippingNote}` },
     });
     await logActivity(ctx, {
       actorType: "SYSTEM",
       eventType: "TRIAL_CONVERTED",
       entityType: "SUBSCRIPTION",
       entityId: c.subscriptionId,
-      summary: `Trial converted: ${customerName(c)}'s ${c.subscription.productTitleSnapshot} became ${readback.productTitle} (£${readback.price ?? "?"})${churnNote}.`,
+      summary: `Trial converted: ${customerName(c)}'s ${c.subscription.productTitleSnapshot} became ${readback.productTitle} (£${readback.price ?? "?"})${churnNote}.${shippingNote}`,
       metadata: { funnelId: funnel.id, candidateId: c.id, externalSubscriptionId: c.externalSubscriptionId, nextChargeDate: readback.nextChargeDate },
     });
     summary.converted++;

@@ -184,3 +184,22 @@ describe("updateSubscription (Phase 7 trial-conversion write)", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe("overrideAddressShipping (Phase 7 free-shipping write)", () => {
+  it("refuses a non-numeric address id before any HTTP happens", async () => {
+    const { fetchImpl, calls } = mockFetch([{ status: 200, body: {} }]);
+    const client = new RechargeClient({ ...creds, fetchImpl });
+    await expect(client.overrideAddressShipping("../subscriptions", [])).rejects.toMatchObject({ kind: "VALIDATION_ERROR" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("PUTs strictly /addresses/{id} with ONLY shipping_lines_override, once, never retried", async () => {
+    const { fetchImpl, calls } = mockFetch([{ status: 500, body: { error: "boom" } }]);
+    const client = new RechargeClient({ ...creds, fetchImpl, maxRetries: 3 });
+    await expect(client.overrideAddressShipping("77", [{ code: "X", title: "X", price: "0.00", extra: "ignored" } as never])).rejects.toMatchObject({ kind: "REMOTE_SERVER_ERROR" });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).pathname).toBe("/addresses/77");
+    expect(calls[0].init.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ shipping_lines_override: [{ code: "X", title: "X", price: "0.00" }] });
+  });
+});

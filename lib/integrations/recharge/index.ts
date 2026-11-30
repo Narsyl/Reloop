@@ -10,6 +10,8 @@ import { listProducts } from "./products";
 import { getSubscription, listSubscriptions, swapSubscriptionProduct, SUBSCRIPTION_STATUSES, type SubscriptionStatusFilter, type RechargeSubscriptionSwapBody } from "./subscriptions";
 import { getOrder, listOrders, type OrderStatusFilter } from "./orders";
 import { createOnetime, getOnetime, listOnetimes, type RechargeOnetimeCreateBody } from "./onetimes";
+import { getAddress, overrideAddressShipping } from "./addresses";
+import type { ConnectorAddressShippingLine } from "@/lib/integrations/types";
 import { createWebhookSubscription, deleteWebhookSubscription, listRegisteredWebhooks } from "./webhooks";
 import type { ListOptions } from "@/lib/integrations/types";
 
@@ -32,8 +34,11 @@ export function createRechargeConnector(client: RechargeClient) {
     // Phase 6: one-time gift write (+ explicit controlled-test rollback delete)
     createOnetime: (body: RechargeOnetimeCreateBody) => createOnetime(client, body),
     deleteOnetime: (id: string) => client.deleteOnetime(id),
-    // Phase 7: trial conversion — the only other business-data write (PUT strictly /subscriptions/{id})
+    // Phase 7: trial conversion — the only other business-data writes (PUT strictly
+    // /subscriptions/{id}; PUT strictly /addresses/{id} shipping_lines_override only)
     swapSubscriptionProduct: (id: string, body: RechargeSubscriptionSwapBody) => swapSubscriptionProduct(client, id, body),
+    getAddress: (id: string) => getAddress(client, id),
+    overrideAddressShipping: (id: string, lines: ConnectorAddressShippingLine[]) => overrideAddressShipping(client, id, lines),
     // Phase 5: webhook SUBSCRIPTION management (POST/DELETE strictly on /webhooks paths)
     listWebhooks: () => listRegisteredWebhooks(client),
     createWebhook: (input: { address: string; topic: string }) => createWebhookSubscription(client, input),

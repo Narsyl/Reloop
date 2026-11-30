@@ -26,6 +26,20 @@ const storeTimezone = z
   .optional()
   .transform((v) => (v === null || v === undefined ? null : typeof v === "string" ? v : (v.iana_name ?? v.name ?? null)));
 
+// ── addresses (Phase 7: free-shipping enforcement after trial conversion) ──
+export const rcShippingLineSchema = z.looseObject({
+  code: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  price: numberish,
+});
+export const rcAddressSchema = z.looseObject({
+  id: rechargeIdSchema,
+  shipping_lines_override: z.array(rcShippingLineSchema).nullable().optional(),
+  shipping_lines_conserved: z.array(rcShippingLineSchema).nullable().optional(),
+});
+export const addressEnvelope = z.looseObject({ address: rcAddressSchema });
+export type RcAddress = z.infer<typeof rcAddressSchema>;
+
 export const rcStoreSchema = z.looseObject({
   id: rechargeIdOptionalSchema.optional(),
   name: z.string().nullable().optional(),

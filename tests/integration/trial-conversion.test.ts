@@ -12,7 +12,7 @@ import { prisma } from "@/lib/db/prisma";
 import { runTrialConversionSweep, type TrialCheckpoint } from "@/lib/domain/trial-conversion/engine";
 import { RechargeError } from "@/lib/integrations/recharge/errors";
 import type { RechargeConnector, RechargeSubscriptionSwapBody } from "@/lib/integrations/recharge";
-import type { ConnectorSubscription } from "@/lib/integrations/types";
+import type { ConnectorAddressShippingLine, ConnectorSubscription } from "@/lib/integrations/types";
 
 const run = Math.random().toString(36).slice(2, 8);
 const org = { id: `test_tc_${run}`, slug: `test-tc-${run}`, name: "Trial Conversion Test", timezone: "Europe/London" };
@@ -30,8 +30,11 @@ let funnelId = "";
 
 const rc = {
   subs: new Map<string, ConnectorSubscription>(),
+  addresses: new Map<string, { override: ConnectorAddressShippingLine[] | null; conserved: ConnectorAddressShippingLine[] | null }>(),
   putCalls: 0,
   getCalls: 0,
+  shipCalls: [] as { id: string; lines: ConnectorAddressShippingLine[] }[],
+  shipFail: false,
   behaviour: "ok" as "ok" | "http422" | "timeout_after_put",
   tamper: null as ((s: ConnectorSubscription) => void) | null,
 };
@@ -77,6 +80,18 @@ const fake = {
     if (rc.behaviour === "timeout_after_put") throw new RechargeError("NETWORK_ERROR", "socket hang up", {});
     return { ...s };
   },
+  getAddress: async (id: string) => {
+    const a = rc.addresses.get(id);
+    if (!a) throw new RechargeError("NOT_FOUND", `address ${id} not found`, {});
+    return { externalAddressId: id, shippingLinesOverride: a.override, shippingLinesConserved: a.conserved };
+  },
+  overrideAddressShipping: async (id: string, lines: ConnectorAddressShippingLine[]) => {
+    if (rc.shipFail) throw new RechargeError("REMOTE_SERVER_ERROR", "Recharge server error", {});
+    rc.shipCalls.push({ id, lines });
+    const a = rc.addresses.get(id);
+    if (a) a.override = lines;
+    return { externalAddressId: id, shippingLinesOverride: lines, shippingLinesConserved: a?.conserved ?? null };
+  },
 } as unknown as RechargeConnector;
 
 async function seedTrialSub(ext: string, opts: { startedAt?: Date; next?: string } = {}) {
@@ -98,6 +113,8 @@ async function seedTrialSub(ext: string, opts: { startedAt?: Date; next?: string
     },
   });
   rc.subs.set(ext, mkSub(ext, { externalCreatedAt: startedAt, nextChargeDate: opts.next ?? "2026-12-05" }));
+  // every trial address carries the conserved rate paid at the trial checkout
+  rc.addresses.set(`a-${ext}`, { override: null, conserved: [{ code: "Express 24 (Royal Mail Tracked)", title: "Express 24 (Royal Mail Tracked)", price: "3.99" }] });
   return sub;
 }
 
@@ -209,6 +226,10 @@ describe("LIVE conversion", () => {
     expect(rc.subs.get("TC-A")!.price).toBe("28.00");
     const act = await prisma.activityLog.findFirst({ where: { organizationId: org.id, eventType: "TRIAL_CONVERTED", entityId: a.subscriptionId } });
     expect(act?.summary).toContain("Morning Magic Decaf Pouch");
+    // the conserved trial postage was zeroed on the address, keeping the rate's name
+    expect(rc.shipCalls).toHaveLength(1);
+    expect(rc.shipCalls[0].id).toBe("a-TC-A");
+    expect(rc.shipCalls[0].lines[0]).toEqual({ code: "Express 24 (Royal Mail Tracked)", title: "Express 24 (Royal Mail Tracked)", price: "0.00" });
   });
 
   it("the FINAL fresh check catches a cancellation at the moment of execution — no write", async () => {
@@ -278,6 +299,20 @@ describe("LIVE conversion", () => {
     expect(i.lastError).toContain("price");
     const ex = await prisma.exception.findFirst({ where: { organizationId: org.id, type: "TRIAL_CONVERSION_FAILED", severity: "CRITICAL" } });
     expect(ex).toBeTruthy();
+  });
+
+  it("a failed shipping override raises a WARNING but never fails the conversion", async () => {
+    await seedTrialSub("TC-K", { startedAt: at(-1) });
+    rc.shipFail = true;
+    const s = await sweep(at(8.8));
+    rc.shipFail = false;
+    expect(s.converted).toBe(1);
+    const k = await cand("TC-K");
+    expect(k.status).toBe("CONVERTED");
+    expect(k.detail).toContain("Shipping override FAILED");
+    const ex = await prisma.exception.findFirst({ where: { organizationId: org.id, type: "TRIAL_SHIPPING_OVERRIDE_FAILED" } });
+    expect(ex?.severity).toBe("WARNING");
+    expect(ex?.description).toContain("TC-K");
   });
 
   it("reruns are idempotent: nothing new happens, terminal candidates stay terminal", async () => {

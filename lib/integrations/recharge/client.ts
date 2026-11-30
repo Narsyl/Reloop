@@ -138,6 +138,19 @@ export class RechargeClient {
   }
 
   /**
+   * Phase 7 free-shipping enforcement — PUT strictly `/addresses/{numeric id}` carrying ONLY
+   * `shipping_lines_override`, whose body is constructed HERE from the typed lines: no other
+   * address field is writable through this client. Idempotent by nature, still never blind-retried.
+   */
+  async overrideAddressShipping<T = unknown>(externalAddressId: string, lines: { code: string; title: string; price: string }[], opts: Omit<RequestOptions<T>, "method" | "body" | "maxRetries"> = {}): Promise<T> {
+    if (!/^\d+$/.test(externalAddressId)) {
+      throw new RechargeError("VALIDATION_ERROR", `Refused: overrideAddressShipping requires a numeric address id (got "${externalAddressId}")`, { method: "PUT", path: "/addresses/{id}", correlationId: this.correlationId });
+    }
+    const body = { shipping_lines_override: lines.map((l) => ({ code: l.code, title: l.title, price: l.price })) };
+    return this.request<T>(`/addresses/${externalAddressId}`, { ...opts, method: "PUT", body, maxRetries: 0 });
+  }
+
+  /**
    * Phase 6 rollback companion — DELETE strictly `/onetimes/{id}`. Exists only so a controlled-test
    * one-time can be removed by explicit operator action; no other resource is deletable.
    */
@@ -151,8 +164,9 @@ export class RechargeClient {
   /**
    * Generic request — PRIVATE. The public surface of this client is: `get`/`paginate` (GET),
    * `webhookAdmin` (POST/DELETE strictly on /webhooks), `createOnetime` (POST strictly /onetimes),
-   * `deleteOnetime` (DELETE strictly /onetimes/{id}) and `updateSubscription` (PUT strictly
-   * /subscriptions/{numeric id}). No other mutation is reachable.
+   * `deleteOnetime` (DELETE strictly /onetimes/{id}), `updateSubscription` (PUT strictly
+   * /subscriptions/{numeric id}) and `overrideAddressShipping` (PUT strictly /addresses/{numeric id},
+   * shipping_lines_override only). No other mutation is reachable.
    */
   private async request<T = unknown>(path: string, opts: RequestOptions<T> = {}): Promise<T> {
     const method = opts.method ?? "GET";

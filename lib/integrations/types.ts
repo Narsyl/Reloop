@@ -68,6 +68,14 @@ export type ConnectorSubscription = {
   providerData: Record<string, unknown> | null;
 };
 
+export type ConnectorAddressShippingLine = { code: string; title: string; price: string };
+
+export type ConnectorAddress = {
+  externalAddressId: string;
+  shippingLinesOverride: ConnectorAddressShippingLine[] | null;
+  shippingLinesConserved: ConnectorAddressShippingLine[] | null;
+};
+
 export type ConnectorOrderKind = "CHECKOUT" | "RECURRING";
 
 export type ConnectorOrderLine = {
