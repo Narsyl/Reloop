@@ -35,6 +35,8 @@ const rc = {
   getCalls: 0,
   shipCalls: [] as { id: string; lines: ConnectorAddressShippingLine[] }[],
   shipFail: false,
+  dateCalls: [] as { id: string; date: string }[],
+  dateFail: false,
   behaviour: "ok" as "ok" | "http422" | "timeout_after_put",
   tamper: null as ((s: ConnectorSubscription) => void) | null,
 };
@@ -78,6 +80,14 @@ const fake = {
     if (body.price) s.price = body.price;
     if (rc.tamper) rc.tamper(s);
     if (rc.behaviour === "timeout_after_put") throw new RechargeError("NETWORK_ERROR", "socket hang up", {});
+    return { ...s };
+  },
+  setSubscriptionNextChargeDate: async (id: string, date: string) => {
+    if (rc.dateFail) throw new RechargeError("REMOTE_SERVER_ERROR", "Recharge server error", {});
+    const s = rc.subs.get(id);
+    if (!s) throw new RechargeError("NOT_FOUND", `subscription ${id} not found`, {});
+    rc.dateCalls.push({ id, date });
+    s.nextChargeDate = date;
     return { ...s };
   },
   getAddress: async (id: string) => {
@@ -139,6 +149,7 @@ beforeAll(async () => {
         targetPrice: "28.00",
         convertAfterDays: 7,
         checkpointDays: [2, 5, 6, 7],
+        billAtConversion: true,
       },
     })
   ).id;
@@ -230,6 +241,11 @@ describe("LIVE conversion", () => {
     expect(rc.shipCalls).toHaveLength(1);
     expect(rc.shipCalls[0].id).toBe("a-TC-A");
     expect(rc.shipCalls[0].lines[0]).toEqual({ code: "Express 24 (Royal Mail Tracked)", title: "Express 24 (Royal Mail Tracked)", price: "0.00" });
+    // billed on the conversion day: next charge moved to the sweep's date (org timezone)
+    expect(rc.dateCalls).toHaveLength(1);
+    expect(rc.dateCalls[0]).toEqual({ id: "TC-A", date: "2026-11-09" });
+    expect(rc.subs.get("TC-A")!.nextChargeDate).toBe("2026-11-09");
+    expect(a.detail).toContain("Billing today (2026-11-09)");
   });
 
   it("the FINAL fresh check catches a cancellation at the moment of execution — no write", async () => {
@@ -313,6 +329,20 @@ describe("LIVE conversion", () => {
     const ex = await prisma.exception.findFirst({ where: { organizationId: org.id, type: "TRIAL_SHIPPING_OVERRIDE_FAILED" } });
     expect(ex?.severity).toBe("WARNING");
     expect(ex?.description).toContain("TC-K");
+  });
+
+  it("a failed billing-date move raises a WARNING but the conversion (product + price) stands", async () => {
+    await seedTrialSub("TC-L", { startedAt: at(-1) });
+    rc.dateFail = true;
+    const s = await sweep(at(8.9));
+    rc.dateFail = false;
+    expect(s.converted).toBe(1);
+    const l = await cand("TC-L");
+    expect(l.status).toBe("CONVERTED");
+    expect(l.detail).toContain("Billing-today step FAILED");
+    const ex = await prisma.exception.findFirst({ where: { organizationId: org.id, type: "TRIAL_BILLING_DATE_FAILED" } });
+    expect(ex?.severity).toBe("WARNING");
+    expect(ex?.description).toContain("TC-L");
   });
 
   it("reruns are idempotent: nothing new happens, terminal candidates stay terminal", async () => {

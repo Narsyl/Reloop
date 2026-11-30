@@ -138,6 +138,22 @@ export class RechargeClient {
   }
 
   /**
+   * Phase 7 bill-at-conversion — POST strictly `/subscriptions/{numeric id}/set_next_charge_date`
+   * with a validated YYYY-MM-DD date built HERE into the body. Setting it to today makes Recharge
+   * bill the subscription on its next hourly processing run (the same mechanism as the merchant
+   * UI's "charge now"). Never blind-retried; the caller verifies by reading the subscription back.
+   */
+  async setSubscriptionNextChargeDate<T = unknown>(externalSubscriptionId: string, date: string, opts: Omit<RequestOptions<T>, "method" | "body" | "maxRetries"> = {}): Promise<T> {
+    if (!/^\d+$/.test(externalSubscriptionId)) {
+      throw new RechargeError("VALIDATION_ERROR", `Refused: setSubscriptionNextChargeDate requires a numeric subscription id (got "${externalSubscriptionId}")`, { method: "POST", path: "/subscriptions/{id}/set_next_charge_date", correlationId: this.correlationId });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new RechargeError("VALIDATION_ERROR", `Refused: set_next_charge_date requires a YYYY-MM-DD date (got "${date}")`, { method: "POST", path: "/subscriptions/{id}/set_next_charge_date", correlationId: this.correlationId });
+    }
+    return this.request<T>(`/subscriptions/${externalSubscriptionId}/set_next_charge_date`, { ...opts, method: "POST", body: { date }, maxRetries: 0 });
+  }
+
+  /**
    * Phase 7 free-shipping enforcement — PUT strictly `/addresses/{numeric id}` carrying ONLY
    * `shipping_lines_override`, whose body is constructed HERE from the typed lines: no other
    * address field is writable through this client. Idempotent by nature, still never blind-retried.
@@ -165,8 +181,9 @@ export class RechargeClient {
    * Generic request — PRIVATE. The public surface of this client is: `get`/`paginate` (GET),
    * `webhookAdmin` (POST/DELETE strictly on /webhooks), `createOnetime` (POST strictly /onetimes),
    * `deleteOnetime` (DELETE strictly /onetimes/{id}), `updateSubscription` (PUT strictly
-   * /subscriptions/{numeric id}) and `overrideAddressShipping` (PUT strictly /addresses/{numeric id},
-   * shipping_lines_override only). No other mutation is reachable.
+   * /subscriptions/{numeric id}), `setSubscriptionNextChargeDate` (POST strictly
+   * /subscriptions/{numeric id}/set_next_charge_date) and `overrideAddressShipping` (PUT strictly
+   * /addresses/{numeric id}, shipping_lines_override only). No other mutation is reachable.
    */
   private async request<T = unknown>(path: string, opts: RequestOptions<T> = {}): Promise<T> {
     const method = opts.method ?? "GET";

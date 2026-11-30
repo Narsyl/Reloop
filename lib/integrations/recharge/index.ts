@@ -7,7 +7,7 @@ import { getStore } from "./store";
 import { probeCapabilities } from "./capabilities";
 import { listCustomers } from "./customers";
 import { listProducts } from "./products";
-import { getSubscription, listSubscriptions, swapSubscriptionProduct, SUBSCRIPTION_STATUSES, type SubscriptionStatusFilter, type RechargeSubscriptionSwapBody } from "./subscriptions";
+import { getSubscription, listSubscriptions, setSubscriptionNextChargeDate, swapSubscriptionProduct, SUBSCRIPTION_STATUSES, type SubscriptionStatusFilter, type RechargeSubscriptionSwapBody } from "./subscriptions";
 import { getOrder, listOrders, type OrderStatusFilter } from "./orders";
 import { createOnetime, getOnetime, listOnetimes, type RechargeOnetimeCreateBody } from "./onetimes";
 import { getAddress, overrideAddressShipping } from "./addresses";
@@ -37,6 +37,7 @@ export function createRechargeConnector(client: RechargeClient) {
     // Phase 7: trial conversion — the only other business-data writes (PUT strictly
     // /subscriptions/{id}; PUT strictly /addresses/{id} shipping_lines_override only)
     swapSubscriptionProduct: (id: string, body: RechargeSubscriptionSwapBody) => swapSubscriptionProduct(client, id, body),
+    setSubscriptionNextChargeDate: (id: string, date: string) => setSubscriptionNextChargeDate(client, id, date),
     getAddress: (id: string) => getAddress(client, id),
     overrideAddressShipping: (id: string, lines: ConnectorAddressShippingLine[]) => overrideAddressShipping(client, id, lines),
     // Phase 5: webhook SUBSCRIPTION management (POST/DELETE strictly on /webhooks paths)

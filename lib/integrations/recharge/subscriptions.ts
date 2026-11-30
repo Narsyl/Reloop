@@ -49,3 +49,9 @@ export async function swapSubscriptionProduct(client: RechargeClient, externalSu
   const data = await client.updateSubscription(externalSubscriptionId, body, { schema: subscriptionEnvelope });
   return mapSubscription(data.subscription);
 }
+
+/** Phase 7 bill-at-conversion: move the next charge to `date` (YYYY-MM-DD); today = bill today. */
+export async function setSubscriptionNextChargeDate(client: RechargeClient, externalSubscriptionId: string, date: string): Promise<ConnectorSubscription> {
+  const data = await client.setSubscriptionNextChargeDate(externalSubscriptionId, date, { schema: subscriptionEnvelope });
+  return mapSubscription(data.subscription);
+}

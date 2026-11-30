@@ -72,6 +72,9 @@ const ENROLL_BOUND = 500;
 const CONVERT_BOUND = 100;
 const DELAY_FLAG = "DELAYED_NEXT_CHARGE_FLAGGED";
 
+/** YYYY-MM-DD of `d` in the organisation's timezone (en-CA formats as ISO date). */
+const localDate = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz || "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
 const emptySummary = (funnelId: string, mode: "DRY_RUN" | "LIVE"): TrialSweepSummary => ({
   ok: true,
   funnelId,
@@ -122,7 +125,7 @@ export async function runTrialConversionSweep(ctx: Ctx, funnelId: string, opts: 
 
   const funnel = await db.trialConversionFunnel.findUnique({
     where: { id: funnelId },
-    include: { integration: { select: { id: true, status: true, displayName: true } } },
+    include: { integration: { select: { id: true, status: true, displayName: true } }, organization: { select: { timezone: true } } },
   });
   if (!funnel) return { ...emptySummary(funnelId, "DRY_RUN"), ok: false, error: "Trial funnel not found in this organisation." };
   if (funnel.mode === "OFF") return { ...emptySummary(funnelId, "DRY_RUN"), ok: false, error: "Trial funnel is OFF; nothing is watched." };
@@ -327,7 +330,7 @@ export async function runTrialConversionSweep(ctx: Ctx, funnelId: string, opts: 
       const already = c.status === "WOULD_CONVERT";
       await db.trialConversionCandidate.update({
         where: { id: c.id },
-        data: { status: "WOULD_CONVERT", detail: `Every check passed on ${now.toISOString().slice(0, 10)}; LIVE would swap to "${funnel.targetProductTitle ?? funnel.targetExternalProductId}".` },
+        data: { status: "WOULD_CONVERT", detail: `Every check passed on ${now.toISOString().slice(0, 10)}; LIVE would swap to "${funnel.targetProductTitle ?? funnel.targetExternalProductId}"${funnel.billAtConversion ? " and bill the same day" : ""}.` },
       });
       summary.wouldConvert++;
       summary.results.push({ candidateId: c.id, externalSubscriptionId: c.externalSubscriptionId, outcome: "WOULD_CONVERT", detail: "Dry run: every check passed; the write was withheld." });
@@ -469,18 +472,44 @@ export async function runTrialConversionSweep(ctx: Ctx, funnelId: string, opts: 
       shippingNote = " Shipping override FAILED (see exceptions).";
     }
 
+    // bill on the conversion day: move the next charge to TODAY (org timezone), so Recharge
+    // bills on its next processing run and the order flows to the shop the same day. This runs
+    // AFTER the shipping zero, so the regenerated charge carries no postage. A failure never
+    // un-converts; it raises a WARNING and the charge simply stays on its original date.
+    let billingNote = "";
+    if (funnel.billAtConversion && readback.status === "active") {
+      const today = localDate(now, funnel.organization.timezone);
+      try {
+        const after = await connector.setSubscriptionNextChargeDate(c.externalSubscriptionId, today);
+        if (after.nextChargeDate === today) {
+          billingNote = ` Billing today (${today}).`;
+        } else {
+          billingNote = ` Billing-today step returned charge date ${after.nextChargeDate ?? "?"} instead of ${today} (see exceptions).`;
+          await db.exception.create({
+            data: { organizationId: ctx.organizationId, integrationId: funnel.integrationId, subscriptionId: c.subscriptionId, severity: "WARNING", type: "TRIAL_BILLING_DATE_FAILED", title: "A converted trial is not billing on its conversion day", description: `${customerName(c)} (subscription ${c.externalSubscriptionId}) converted, but the next charge reads ${after.nextChargeDate ?? "?"} instead of ${today}. Set the charge date manually if they should bill today.` },
+          });
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message.slice(0, 300) : String(e);
+        billingNote = " Billing-today step FAILED; the charge stays on its original date (see exceptions).";
+        await db.exception.create({
+          data: { organizationId: ctx.organizationId, integrationId: funnel.integrationId, subscriptionId: c.subscriptionId, severity: "WARNING", type: "TRIAL_BILLING_DATE_FAILED", title: "A converted trial is not billing on its conversion day", description: `${customerName(c)} (subscription ${c.externalSubscriptionId}) converted, but moving the next charge to ${today} failed: ${msg}. Set the charge date manually if they should bill today.` },
+        });
+      }
+    }
+
     const churnNote = readback.status !== "active" ? ` (the customer cancelled immediately after — normal churn, nothing further happens)` : "";
     await db.trialConversionCandidate.update({
       where: { id: c.id },
-      data: { status: "CONVERTED", convertedAt: new Date(), verifiedAt: new Date(), lastError: null, detail: `Converted to "${readback.productTitle}" at £${readback.price ?? "?"}; verified by read-back${churnNote}.${shippingNote}` },
+      data: { status: "CONVERTED", convertedAt: new Date(), verifiedAt: new Date(), lastError: null, detail: `Converted to "${readback.productTitle}" at £${readback.price ?? "?"}; verified by read-back${churnNote}.${shippingNote}${billingNote}` },
     });
     await logActivity(ctx, {
       actorType: "SYSTEM",
       eventType: "TRIAL_CONVERTED",
       entityType: "SUBSCRIPTION",
       entityId: c.subscriptionId,
-      summary: `Trial converted: ${customerName(c)}'s ${c.subscription.productTitleSnapshot} became ${readback.productTitle} (£${readback.price ?? "?"})${churnNote}.${shippingNote}`,
-      metadata: { funnelId: funnel.id, candidateId: c.id, externalSubscriptionId: c.externalSubscriptionId, nextChargeDate: readback.nextChargeDate },
+      summary: `Trial converted: ${customerName(c)}'s ${c.subscription.productTitleSnapshot} became ${readback.productTitle} (£${readback.price ?? "?"})${churnNote}.${shippingNote}${billingNote}`,
+      metadata: { funnelId: funnel.id, candidateId: c.id, externalSubscriptionId: c.externalSubscriptionId, nextChargeDate: billingNote.includes("Billing today") ? localDate(now, funnel.organization.timezone) : readback.nextChargeDate },
     });
     summary.converted++;
     summary.results.push({ candidateId: c.id, externalSubscriptionId: c.externalSubscriptionId, outcome: "CONVERTED", detail: "Verified by authoritative read-back." });

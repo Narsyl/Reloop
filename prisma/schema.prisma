@@ -1193,6 +1193,7 @@ model TrialConversionFunnel {
   convertAfterDays Int       @default(7)
   checkpointDays   Int[]     @default([2, 5, 6, 7]) // cancellation checks at these day marks after trial start
   enrollFrom       DateTime? // only trials created at/after this moment are watched (null = all active)
+  billAtConversion Boolean   @default(false) // true: set the next charge date to the conversion day, so the customer is billed (and the order flows to the shop) the day they convert
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

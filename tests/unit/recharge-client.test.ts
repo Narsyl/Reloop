@@ -203,3 +203,24 @@ describe("overrideAddressShipping (Phase 7 free-shipping write)", () => {
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ shipping_lines_override: [{ code: "X", title: "X", price: "0.00" }] });
   });
 });
+
+describe("setSubscriptionNextChargeDate (Phase 7 bill-at-conversion write)", () => {
+  it("refuses non-numeric ids and malformed dates before any HTTP happens", async () => {
+    const { fetchImpl, calls } = mockFetch([{ status: 200, body: {} }]);
+    const client = new RechargeClient({ ...creds, fetchImpl });
+    await expect(client.setSubscriptionNextChargeDate("../x", "2026-12-01")).rejects.toMatchObject({ kind: "VALIDATION_ERROR" });
+    await expect(client.setSubscriptionNextChargeDate("123", "today")).rejects.toMatchObject({ kind: "VALIDATION_ERROR" });
+    await expect(client.setSubscriptionNextChargeDate("123", "2026-12-1")).rejects.toMatchObject({ kind: "VALIDATION_ERROR" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("POSTs strictly /subscriptions/{id}/set_next_charge_date with {date}, once, never retried", async () => {
+    const { fetchImpl, calls } = mockFetch([{ status: 500, body: { error: "boom" } }]);
+    const client = new RechargeClient({ ...creds, fetchImpl, maxRetries: 3 });
+    await expect(client.setSubscriptionNextChargeDate("123", "2026-12-01")).rejects.toMatchObject({ kind: "REMOTE_SERVER_ERROR" });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).pathname).toBe("/subscriptions/123/set_next_charge_date");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ date: "2026-12-01" });
+  });
+});
