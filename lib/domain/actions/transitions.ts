@@ -27,7 +27,9 @@ export type ActionCancelReason =
   | "BINDING_MISSING"
   | "BINDING_CHANGED"
   | "REWARD_UNBOUND"
-  | "REWARD_CHANGED";
+  | "REWARD_CHANGED"
+  // Gift retraction (14 Dec 2026): an ATTACHED gift whose subscription ended before the charge
+  | "GIFT_RETRACTED_SUBSCRIPTION_ENDED";
 
 export const CANCEL_REASON_LABEL: Record<ActionCancelReason, string> = {
   SUBSCRIPTION_NOT_ACTIVE: "Subscription no longer active",
@@ -50,6 +52,7 @@ export const CANCEL_REASON_LABEL: Record<ActionCancelReason, string> = {
   BINDING_CHANGED: "Programme marker binding changed (superseded) — legacy",
   REWARD_UNBOUND: "Reward item has no usable Shopify binding for this store",
   REWARD_CHANGED: "Milestone now awards a different reward item (superseded)",
+  GIFT_RETRACTED_SUBSCRIPTION_ENDED: "Gift removed because the subscription ended before the gift charge",
 };
 
 /** Structural writer type so both the plain TransactionClient and the tenant-extended client fit. */

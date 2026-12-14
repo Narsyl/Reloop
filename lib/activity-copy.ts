@@ -112,6 +112,10 @@ export function exceptionAdvice(type: string): string {
       return "Open the gift to see what Recharge rejected, fix the cause, then the next automatic check will retry the plan.";
     case "GIFT_WRITE_UNCERTAIN":
       return "Check the customer's upcoming charge in Recharge for the gift before doing anything. The action is held and will not retry on its own.";
+    case "GIFT_RETRACTION_NEEDED":
+      return "This subscriber cancelled but their queued gift would still ship. Remove the one time in Recharge, or switch automation to live and the sweep removes it for you.";
+    case "GIFT_RETRACTION_MISMATCH":
+      return "Compare the one time in Recharge with the gift's technical details before touching it. Nothing was deleted because its identity did not match.";
     default:
       return "Open the linked subscription and compare it against Recharge before resolving.";
   }

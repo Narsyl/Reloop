@@ -3,6 +3,7 @@ import { inngest, automationPlanRequested } from "@/lib/jobs/inngest";
 import { prisma } from "@/lib/db/prisma";
 import { planActionsForIntegration } from "@/lib/domain/actions/planner";
 import { executeDueActions } from "@/lib/domain/actions/execute";
+import { reconcileAttachedGifts } from "@/lib/domain/actions/retract";
 import { dryRunAction } from "@/lib/domain/actions/dry-run";
 import { logger } from "@/lib/logging/logger";
 
@@ -79,6 +80,34 @@ export const dryRunDueActions = inngest.createFunction(
       });
       results.push(r);
     }
-    return { due: due.length, executed, results };
+    // Gift retraction: ATTACHED gifts whose subscription ended before the charge. The local
+    // pre-filter mirrors reconcileAttachedGifts so integrations with nothing to check cost
+    // one query; the sweep itself re-confirms everything against live Recharge.
+    const retractIntegrations = await step.run("list-retract", async () => {
+      const cutoff = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
+      const rows = await prisma.automationAction.findMany({
+        where: {
+          status: "ATTACHED",
+          dryRun: false,
+          externalObjectType: "onetime",
+          externalObjectId: { not: null },
+          subscription: { status: { not: "ACTIVE" } },
+          OR: [{ externalChargeDate: { gte: cutoff } }, { externalChargeDate: null, targetChargeDate: { gte: cutoff } }],
+          integration: { status: "CONNECTED", automationMode: { not: "OFF" } },
+        },
+        select: { organizationId: true, integrationId: true },
+        distinct: ["integrationId"],
+      });
+      return rows;
+    });
+    const retractions: { integrationId: string; candidates: number; retracted: number; flagged: number; skipped: number; failed: number }[] = [];
+    for (const ri of retractIntegrations) {
+      const r = await step.run(`retract:${ri.integrationId}`, async () => {
+        const res = await reconcileAttachedGifts({ organizationId: ri.organizationId }, ri.integrationId);
+        return { integrationId: ri.integrationId, candidates: res.candidates, retracted: res.retracted, flagged: res.flagged, skipped: res.skipped, failed: res.failed };
+      });
+      retractions.push(r);
+    }
+    return { due: due.length, executed, results, retractions };
   },
 );
